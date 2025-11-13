@@ -29,6 +29,7 @@ class Repositorio:
         self.ramas = {}
         self.rama_actual = None
         self.commits = {}
+        self.pila_undo = []  # Pila para operaciones undo
         self.inicializar()
 
     def inicializar(self):
@@ -38,11 +39,23 @@ class Repositorio:
         self.rama_actual = main
 
     def crear_commit(self, mensaje, autor, archivos):
+        # Guardar estado anterior para undo
+        estado_anterior = {
+            'tipo': 'commit',
+            'rama': self.rama_actual.nombre,
+            'head_anterior': self.rama_actual.head.hash if self.rama_actual.head else None
+        }
+        
         nuevo = Commit(mensaje, autor, archivos, self.rama_actual.head)
         if self.rama_actual.head:
             self.rama_actual.head.hijos.append(nuevo)
         self.rama_actual.head = nuevo
         self.commits[nuevo.hash] = nuevo
+        
+        # Agregar a la pila de undo
+        estado_anterior['commit_hash'] = nuevo.hash
+        self.pila_undo.append(estado_anterior)
+        
         return nuevo
 
     def crear_rama(self, nombre):
@@ -145,6 +158,41 @@ class Repositorio:
                 "archivos": commit2.archivos
             }
         }
+    
+    def undo(self):
+        """Deshace la última operación"""
+        if not self.pila_undo:
+            return {"error": "No hay operaciones para deshacer"}
+        
+        operacion = self.pila_undo.pop()
+        
+        if operacion['tipo'] == 'commit':
+            # Deshacer commit
+            commit_hash = operacion['commit_hash']
+            rama_nombre = operacion['rama']
+            
+            if commit_hash in self.commits:
+                commit = self.commits[commit_hash]
+                
+                # Restaurar el head anterior
+                if operacion['head_anterior']:
+                    self.ramas[rama_nombre].head = self.commits[operacion['head_anterior']]
+                    # Eliminar de la lista de hijos del padre
+                    if commit.padre:
+                        commit.padre.hijos = [h for h in commit.padre.hijos if h.hash != commit_hash]
+                else:
+                    self.ramas[rama_nombre].head = None
+                
+                # Eliminar el commit
+                del self.commits[commit_hash]
+                
+                return {"mensaje": f"Commit {commit_hash} deshecho", "tipo": "commit"}
+        
+        return {"error": "No se pudo deshacer la operación"}
+    
+    def puede_deshacer(self):
+        """Verifica si hay operaciones para deshacer"""
+        return len(self.pila_undo) > 0
 
 # Sistema de múltiples repositorios
 repositorios = {}
@@ -290,6 +338,80 @@ def comparar_commits():
     
     resultado = repo_actual.comparar_commits(hash1, hash2)
     return jsonify(resultado)
+
+@app.route('/buscar_commit', methods=['GET'])
+def buscar_commit():
+    """Busca un commit por hash (completo o parcial)"""
+    if not repo_actual:
+        return jsonify({"error": "No hay repositorio seleccionado."})
+    
+    hash_busqueda = request.args.get('hash', '').strip().lower()
+    
+    if not hash_busqueda:
+        return jsonify({"error": "Debes proporcionar un hash para buscar."})
+    
+    # Buscar commits que coincidan con el hash (completo o parcial)
+    commits_encontrados = []
+    for hash_commit, commit in repo_actual.commits.items():
+        if hash_commit.lower().startswith(hash_busqueda):
+            commits_encontrados.append({
+                "hash": commit.hash,
+                "mensaje": commit.mensaje,
+                "autor": commit.autor,
+                "fecha": commit.fecha,
+                "archivos": commit.archivos
+            })
+    
+    if not commits_encontrados:
+        return jsonify({"error": f"No se encontró ningún commit con el hash '{hash_busqueda}'."})
+    
+    return jsonify({"commits": commits_encontrados, "total": len(commits_encontrados)})
+
+@app.route('/undo', methods=['POST'])
+def undo():
+    if not repo_actual:
+        return jsonify({"error": "No hay repositorio seleccionado."})
+    
+    resultado = repo_actual.undo()
+    return jsonify(resultado)
+
+@app.route('/puede_deshacer', methods=['GET'])
+def puede_deshacer():
+    if not repo_actual:
+        return jsonify({"puede": False})
+    
+    return jsonify({"puede": repo_actual.puede_deshacer()})
+
+@app.route('/archivos_repositorio', methods=['GET'])
+def archivos_repositorio():
+    """Lista todos los archivos en el repositorio actual con información de commits"""
+    if not repo_actual:
+        return jsonify([])
+    
+    # Contar cuántas veces aparece cada archivo
+    archivos_contador = {}
+    for commit in repo_actual.commits.values():
+        for archivo in commit.archivos:
+            if archivo not in archivos_contador:
+                archivos_contador[archivo] = 0
+            archivos_contador[archivo] += 1
+    
+    # Verificar qué archivos existen físicamente
+    archivos_info = []
+    for archivo in sorted(archivos_contador.keys()):
+        path = os.path.join(UPLOAD_FOLDER, archivo)
+        existe = os.path.exists(path)
+        tamaño = os.path.getsize(path) if existe else 0
+        
+        archivos_info.append({
+            "nombre": archivo,
+            "existe": existe,
+            "tamaño": tamaño,
+            "tamaño_legible": f"{tamaño / 1024:.2f} KB" if tamaño > 0 else "0 KB",
+            "commits": archivos_contador[archivo]
+        })
+    
+    return jsonify(archivos_info)
 
 if __name__ == '__main__':
     app.run(debug=True)

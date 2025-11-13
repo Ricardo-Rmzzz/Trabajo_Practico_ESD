@@ -73,6 +73,49 @@ document.addEventListener("DOMContentLoaded", () => {
     }
   }
 
+  // Cargar archivos del repositorio
+  async function cargarArchivos() {
+    const listaArchivos = document.getElementById('lista-archivos');
+    if (!listaArchivos) return;
+
+    try {
+      const res = await fetch('/archivos_repositorio');
+      const archivos = await res.json();
+
+      if (archivos.length === 0) {
+        listaArchivos.innerHTML = `
+          <div class="empty-state p-4 text-center">
+            <i class="fas fa-folder-open fa-3x text-muted mb-3"></i>
+            <p class="text-muted mb-0">No hay archivos en el repositorio</p>
+          </div>
+        `;
+        return;
+      }
+
+      listaArchivos.innerHTML = `
+        <div class="list-group list-group-flush">
+          ${archivos.map(archivo => `
+            <div class="list-group-item d-flex justify-content-between align-items-center">
+              <div>
+                <i class="fas fa-file${archivo.existe ? '' : '-slash'} me-2 ${archivo.existe ? 'text-primary' : 'text-muted'}"></i>
+                <span class="${archivo.existe ? '' : 'text-muted'}">${archivo.nombre}</span>
+              </div>
+              ${archivo.commits > 1 ? `<span class="badge bg-info">${archivo.commits} commits</span>` : ''}
+            </div>
+          `).join('')}
+        </div>
+      `;
+    } catch (error) {
+      console.error('Error al cargar archivos:', error);
+      listaArchivos.innerHTML = `
+        <div class="empty-state p-4 text-center">
+          <i class="fas fa-exclamation-triangle fa-2x text-warning mb-2"></i>
+          <p class="text-muted mb-0">Error al cargar archivos</p>
+        </div>
+      `;
+    }
+  }
+
   // Cargar historial de commits
   async function cargarHistorial(rama) {
     if (!rama || !elements.historial) return;
@@ -197,6 +240,7 @@ document.addEventListener("DOMContentLoaded", () => {
       } else {
         mostrarToast(`Commit creado: ${data.hash}`, 'success');
         cargarHistorial(elements.ramaActual?.textContent.trim() || 'main');
+        cargarArchivos();
         elements.formCommit.reset();
       }
     });
@@ -379,6 +423,142 @@ document.addEventListener("DOMContentLoaded", () => {
     });
   }
 
+  // Undo - Deshacer último commit
+  const undoBtn = document.getElementById("undo-btn");
+  if (undoBtn) {
+    undoBtn.addEventListener("click", async function() {
+      await handleButtonAction(this, async () => {
+        const data = await postData("/undo", {});
+        
+        if (data.error) {
+          mostrarToast(data.error, 'warning');
+        } else {
+          mostrarToast(data.mensaje, 'success');
+          cargarHistorial(elements.ramaActual?.textContent.trim() || 'main');
+          cargarArchivos();
+        }
+      });
+    });
+    
+    // Verificar si se puede deshacer
+    async function actualizarEstadoUndo() {
+      try {
+        const res = await fetch('/puede_deshacer');
+        const data = await res.json();
+        undoBtn.disabled = !data.puede;
+      } catch (error) {
+        console.error('Error al verificar undo:', error);
+      }
+    }
+    
+    // Actualizar estado del botón cada vez que se carga el historial
+    setInterval(actualizarEstadoUndo, 1000);
+    actualizarEstadoUndo();
+  }
+
+  // Botón refrescar archivos
+  const refreshArchivosBtn = document.getElementById("refresh-archivos");
+  if (refreshArchivosBtn) {
+    refreshArchivosBtn.addEventListener("click", cargarArchivos);
+  }
+
+  // Buscar commit por hash
+  const buscarCommitBtn = document.getElementById("buscar-commit-btn");
+  const limpiarBusquedaBtn = document.getElementById("limpiar-busqueda-btn");
+  const buscarCommitInput = document.getElementById("buscar-commit");
+  const resultadosBusqueda = document.getElementById("resultados-busqueda");
+  const contenidoResultados = document.getElementById("contenido-resultados");
+
+  if (buscarCommitBtn && buscarCommitInput) {
+    async function buscarCommit() {
+      const hash = buscarCommitInput.value.trim();
+      
+      if (!hash) {
+        mostrarToast('Ingresa un hash para buscar', 'warning');
+        return;
+      }
+
+      try {
+        const res = await fetch(`/buscar_commit?hash=${encodeURIComponent(hash)}`);
+        const data = await res.json();
+
+        if (data.error) {
+          mostrarToast(data.error, 'error');
+          contenidoResultados.innerHTML = `
+            <div class="alert alert-danger mb-0">
+              <i class="fas fa-exclamation-circle me-2"></i>${data.error}
+            </div>
+          `;
+          resultadosBusqueda.style.display = 'block';
+          limpiarBusquedaBtn.style.display = 'inline-block';
+          return;
+        }
+
+        // Mostrar resultados en el apartado
+        contenidoResultados.innerHTML = `
+          <div class="alert alert-success mb-3">
+            <i class="fas fa-check-circle me-2"></i>
+            <strong>${data.total} commit${data.total !== 1 ? 's' : ''} encontrado${data.total !== 1 ? 's' : ''}</strong>
+          </div>
+        `;
+
+        data.commits.forEach((commit) => {
+          const archivosHtml = commit.archivos?.length > 0 ? `
+            <div class="mt-2">
+              <small class="text-muted"><i class="fas fa-file me-1"></i>Archivos:</small>
+              <div class="ms-3">
+                ${commit.archivos.map(archivo => `<small class="d-block text-info"><i class="fas fa-file-alt me-1"></i>${archivo}</small>`).join('')}
+              </div>
+            </div>
+          ` : '<div class="mt-2"><small class="text-muted">Sin archivos</small></div>';
+
+          const commitCard = document.createElement("div");
+          commitCard.className = "card mb-3";
+          commitCard.innerHTML = `
+            <div class="card-body">
+              <span class="badge bg-success mb-2">${commit.hash}</span>
+              <h6 class="card-title mb-2">${commit.mensaje}</h6>
+              <div class="card-text">
+                <small class="text-muted d-block">
+                  <i class="fas fa-user me-1"></i><strong>Autor:</strong> ${commit.autor}
+                </small>
+                <small class="text-muted d-block">
+                  <i class="fas fa-clock me-1"></i><strong>Fecha:</strong> ${commit.fecha}
+                </small>
+                ${archivosHtml}
+              </div>
+            </div>
+          `;
+
+          contenidoResultados.appendChild(commitCard);
+        });
+
+        resultadosBusqueda.style.display = 'block';
+        limpiarBusquedaBtn.style.display = 'inline-block';
+        mostrarToast(`${data.total} commit${data.total !== 1 ? 's' : ''} encontrado${data.total !== 1 ? 's' : ''}`, 'success');
+      } catch (error) {
+        console.error('Error al buscar commit:', error);
+        mostrarToast('Error al buscar commit', 'error');
+      }
+    }
+
+    buscarCommitBtn.addEventListener("click", buscarCommit);
+    buscarCommitInput.addEventListener("keypress", (e) => {
+      if (e.key === 'Enter') buscarCommit();
+    });
+
+    // Limpiar búsqueda
+    if (limpiarBusquedaBtn && resultadosBusqueda) {
+      limpiarBusquedaBtn.addEventListener("click", () => {
+        buscarCommitInput.value = '';
+        limpiarBusquedaBtn.style.display = 'none';
+        resultadosBusqueda.style.display = 'none';
+        contenidoResultados.innerHTML = '';
+        mostrarToast('Búsqueda limpiada', 'info');
+      });
+    }
+  }
+
   // Eventos Enter
   document.getElementById("nueva-rama")?.addEventListener("keypress", (e) => {
     if (e.key === 'Enter') document.getElementById("crear-rama").click();
@@ -403,6 +583,7 @@ document.addEventListener("DOMContentLoaded", () => {
   
   actualizarListasRamas();
   actualizarListaRepositorios();
+  cargarArchivos();
   
   setTimeout(() => mostrarToast('¡Bienvenido a Mini Git!', 'success'), 1000);
 });

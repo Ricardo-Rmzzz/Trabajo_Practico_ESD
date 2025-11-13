@@ -4,10 +4,10 @@ Sistema de control de versiones simplificado con persistencia de datos.
 
 ## Características
 
-### ✅ Persistencia de Commits
-- **Guardado automático**: Cada commit se guarda automáticamente en el repositorio actual
-- **Almacenamiento en JSON**: Los commits se guardan en archivos JSON en la carpeta `repositorios/`
-- **Carga automática**: Al iniciar la aplicación, se cargan todos los repositorios guardados
+### ✅ Sistema en Memoria
+- **Repositorios temporales**: Los repositorios existen solo durante la sesión
+- **Reinicio limpio**: Al reiniciar la aplicación, todo comienza de nuevo
+- **Sin persistencia**: Los datos no se guardan en disco
 
 ### 📁 Gestión de Repositorios
 - Crear múltiples repositorios
@@ -32,7 +32,6 @@ Sistema de control de versiones simplificado con persistencia de datos.
 ```
 .
 ├── app.py                  # Aplicación Flask principal
-├── repositorios/           # Carpeta con repositorios guardados (JSON)
 ├── uploads/                # Archivos subidos en commits
 ├── templates/
 │   └── index.html         # Interfaz web
@@ -71,12 +70,12 @@ Sistema de control de versiones simplificado con persistencia de datos.
    - Cambia entre ramas para trabajar en diferentes líneas de desarrollo
    - Fusiona ramas cuando sea necesario
 
-## Persistencia
+## Funcionamiento
 
-Los commits se guardan automáticamente en:
-- **Ubicación**: `repositorios/<nombre_repositorio>.json`
-- **Formato**: JSON con toda la información de commits, ramas y relaciones
-- **Carga automática**: Al reiniciar la aplicación, todos los repositorios se cargan automáticamente
+El sistema funciona completamente en memoria:
+- **Sin persistencia**: Los datos no se guardan en archivos
+- **Sesión temporal**: Al cerrar o reiniciar la aplicación, todo se pierde
+- **Ideal para pruebas**: Perfecto para aprender y experimentar con control de versiones
 
 ## Tecnologías
 
